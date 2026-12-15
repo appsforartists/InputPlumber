@@ -1,4 +1,6 @@
 pub mod translator;
+#[cfg(test)]
+mod translator_test;
 
 use std::collections::HashMap;
 
