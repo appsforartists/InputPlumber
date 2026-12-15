@@ -235,18 +235,16 @@ impl EventTranslator {
             // matches the axis direction.
             if let Some(direction) = evdev_config.axis_direction.as_ref() {
                 let raw_value = event.value();
-                match direction {
-                    AxisDirection::None => (),
-                    AxisDirection::Positive => {
-                        if raw_value < 0 {
-                            continue;
-                        }
+                let wrong_direction = match direction {
+                    AxisDirection::None => false,
+                    AxisDirection::Positive => raw_value < 0,
+                    AxisDirection::Negative => raw_value > 0,
+                };
+                if wrong_direction {
+                    if evdev_config.value_type == ValueType::Button && cap.is_button() {
+                        events.push(NativeEvent::new(cap, InputValue::Bool(false)));
                     }
-                    AxisDirection::Negative => {
-                        if raw_value > 0 {
-                            continue;
-                        }
-                    }
+                    continue;
                 }
             }
 
@@ -262,6 +260,15 @@ impl EventTranslator {
             let event = NativeEvent::new(cap, value);
             events.push(event);
         }
+
+        // When several axis directions map to the same button, a release
+        // from one direction must not cancel a press from another.
+        let pressed: Vec<Capability> = events
+            .iter()
+            .filter(|event| event.pressed())
+            .map(|event| event.as_capability())
+            .collect();
+        events.retain(|event| event.pressed() || !pressed.contains(&event.as_capability()));
 
         events
     }
