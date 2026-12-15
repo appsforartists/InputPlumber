@@ -560,6 +560,11 @@ impl SourceInputDevice for GamepadEventDevice {
     /// Returns the possible input events this device is capable of emitting
     fn get_capabilities(&self) -> Result<Vec<Capability>, InputError> {
         let mut capabilities = vec![];
+        let is_translated = |event: &InputEvent| {
+            self.translator
+                .as_ref()
+                .is_some_and(|t| t.has_translation(event))
+        };
 
         // Loop through all support events
         let events = self.device.supported_events();
@@ -574,6 +579,9 @@ impl SourceInputDevice for GamepadEventDevice {
                     };
                     for key in keys.iter() {
                         let input_event = InputEvent::new(event.0, key.0, 0);
+                        if is_translated(&input_event) {
+                            continue;
+                        }
                         let evdev_event = EvdevEvent::from(input_event);
                         let cap = evdev_event.as_capability();
                         capabilities.push(cap);
@@ -585,6 +593,9 @@ impl SourceInputDevice for GamepadEventDevice {
                     };
                     for axis in rel.iter() {
                         let input_event = InputEvent::new(event.0, axis.0, 0);
+                        if is_translated(&input_event) {
+                            continue;
+                        }
                         let evdev_event = EvdevEvent::from(input_event);
                         let cap = evdev_event.as_capability();
                         capabilities.push(cap);
@@ -596,6 +607,9 @@ impl SourceInputDevice for GamepadEventDevice {
                     };
                     for axis in abs.iter() {
                         let input_event = InputEvent::new(event.0, axis.0, 0);
+                        if is_translated(&input_event) {
+                            continue;
+                        }
                         let evdev_event = EvdevEvent::from(input_event);
                         let cap = evdev_event.as_capability();
                         if cap == Capability::Gamepad(Gamepad::Axis(GamepadAxis::Hat0)) {
@@ -626,6 +640,10 @@ impl SourceInputDevice for GamepadEventDevice {
                 EventType::UINPUT => (),
                 _ => (),
             }
+        }
+
+        if let Some(translator) = self.translator.as_ref() {
+            capabilities.extend_from_slice(translator.get_capabilities());
         }
 
         Ok(capabilities)

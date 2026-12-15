@@ -32,6 +32,8 @@ pub struct EventTranslator {
     /// Information (i.e. min/max values) about absolute axis events so events
     /// can be normalized.
     abs_info: HashMap<evdev::AbsoluteAxisCode, AbsInfo>,
+    /// Target capabilities produced by this capability map
+    capabilities: Vec<Capability>,
     /// Lookup table for looking up chord mappings for a given event signature.
     chord_mappings: HashMap<EventSignature, Vec<CapabilityMapping>>,
     /// Lookup table for looking up delayed chord mappings for a given event signature.
@@ -59,6 +61,7 @@ impl EventTranslator {
         abs_info: HashMap<evdev::AbsoluteAxisCode, AbsInfo>,
     ) -> Self {
         // Build lookup tables to look up mappings based on the event signature.
+        let mut capabilities = Vec::with_capacity(capability_map.mapping.len());
         let mut translatable_events = HashSet::with_capacity(capability_map.mapping.len());
         let mut chord_mappings: HashMap<EventSignature, Vec<CapabilityMapping>> = HashMap::new();
         let mut delayed_chord_mappings: HashMap<EventSignature, CapabilityMapping> = HashMap::new();
@@ -67,6 +70,8 @@ impl EventTranslator {
 
         // Sort events to translate.
         for mapping in capability_map.mapping.iter() {
+            capabilities.push(mapping.target_event.clone().into());
+
             // Get the type of mapping. Defaults to single source mapping.
             let mapping_type = mapping
                 .mapping_type
@@ -136,6 +141,7 @@ impl EventTranslator {
 
         Self {
             abs_info,
+            capabilities,
             chord_mappings,
             emitted_mappings: Vec::new(),
             delayed_chord_mappings,
@@ -145,6 +151,11 @@ impl EventTranslator {
             translatable_active_inputs_used: HashSet::new(),
             scheduled_events: Vec::new(),
         }
+    }
+
+    /// Returns the target capabilities defined by this translator's capability map.
+    pub fn get_capabilities(&self) -> &[Capability] {
+        &self.capabilities
     }
 
     /// Returns true if the capability map associated with the translator has

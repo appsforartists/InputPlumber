@@ -156,6 +156,13 @@ impl SourceInputDevice for KeyboardEventDevice {
                     };
                     for key in keys.iter() {
                         let input_event = InputEvent::new(event.0, key.0, 0);
+                        if self
+                            .translator
+                            .as_ref()
+                            .is_some_and(|t| t.has_translation(&input_event))
+                        {
+                            continue;
+                        }
                         let evdev_event = EvdevEvent::from(input_event);
                         let cap = evdev_event.as_capability();
                         capabilities.push(cap);
@@ -174,6 +181,10 @@ impl SourceInputDevice for KeyboardEventDevice {
                 EventType::UINPUT => (),
                 _ => (),
             }
+        }
+
+        if let Some(translator) = self.translator.as_ref() {
+            capabilities.extend_from_slice(translator.get_capabilities());
         }
 
         Ok(capabilities)
