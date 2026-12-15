@@ -377,7 +377,11 @@ impl SourceInputDevice for TouchscreenEventDevice {
 
     /// Returns the possible input events this device is capable of emitting
     fn get_capabilities(&self) -> Result<Vec<Capability>, InputError> {
-        Ok(vec![Capability::Touchscreen(Touch::Motion)])
+        let mut capabilities = vec![Capability::Touchscreen(Touch::Motion)];
+        if let Some(translator) = self.translator.as_ref() {
+            capabilities.extend_from_slice(translator.get_capabilities());
+        }
+        Ok(capabilities)
     }
 }
 
