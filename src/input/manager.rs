@@ -1301,7 +1301,7 @@ impl Manager {
                             "Found unique device {:?}, not adding to composite device {composite_device}",
                             source_device
                         );
-                        break 'start;
+                        continue 'start;
                     }
                 }
             }
