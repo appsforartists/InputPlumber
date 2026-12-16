@@ -1,0 +1,27 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/ShadowBlip/InputPlumber/main/rootfs/usr/share/inputplumber/schema/capability_map_v2.json
+# Schema version number
+version: 2
+
+# The type of configuration schema
+kind: CapabilityMap
+
+# Name for the device event map
+name: Wii Guitar Tilt Detection
+
+# Unique identifier of the capability mapping
+id: wii_guitar_accel
+
+# List of mapped events
+mapping:
+  - name: Tilt
+    source_events:
+      - evdev:
+          event_type: ABS
+          event_code: ABS_RY
+          value_type: button
+          axis_direction: negative
+          # ~-107.5 on hid-wiimote's -500..500 axis (~93% of 1g vertical tilt)
+          deadzone: 0.215
+    target_event:
+      gamepad:
+        button: RightBumper
