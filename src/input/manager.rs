@@ -239,6 +239,31 @@ pub struct Manager {
     uninitialized_udev_devices: HashMap<(String, String), u32>,
 }
 
+/// Returns unused, non-ignored udev devices matching the given composite config.
+fn find_matching_unused_siblings(
+    config: &CompositeDeviceConfig,
+    used: &HashSet<String>,
+) -> Vec<UdevDevice> {
+    let mut matching = Vec::new();
+    for subsystem in ["hidraw", "input", "iio", "leds", "tty"] {
+        let Ok(devices) = udev::discover_devices(subsystem) else {
+            continue;
+        };
+        for dev in devices.into_iter().map(UdevDevice::from) {
+            if used.contains(&dev.get_id()) {
+                continue;
+            }
+            let matches_active = config
+                .get_matching_device(&dev.clone().into())
+                .is_some_and(|src| !src.ignore.unwrap_or(false));
+            if matches_active {
+                matching.push(dev);
+            }
+        }
+    }
+    matching
+}
+
 /// Returns the hidraw driver type for a source device, if one matches.
 fn get_hidraw_driver_type(
     config: &CompositeDeviceConfig,
@@ -1141,6 +1166,15 @@ impl Manager {
         self.composite_devices
             .insert(composite_path.clone(), client);
         log::trace!("Managed source devices: {:?}", self.source_devices_used);
+        let active_source_count = config
+            .source_devices
+            .iter()
+            .filter(|src| !src.ignore.unwrap_or(false))
+            .count();
+        let rediscover = !config.single_source.unwrap_or(false)
+            && config.maximum_sources != Some(1)
+            && active_source_count > 1;
+        let rediscover_config = rediscover.then(|| config.clone());
         self.used_configs.insert(composite_path.clone(), config);
         log::trace!("Used configs: {:?}", self.used_configs);
         self.composite_device_targets.insert(
@@ -1167,6 +1201,23 @@ impl Manager {
                 );
             }
         });
+
+        // Re-scan existing devices matching this composite config so sibling
+        // sources present before it started (e.g. hotplugged extensions) attach.
+        if let Some(config) = rediscover_config {
+            let cmd_tx = self.tx.clone();
+            let used: HashSet<String> = self.source_devices_used.keys().cloned().collect();
+            let scan = task::spawn_blocking(move || find_matching_unused_siblings(&config, &used));
+            tokio::task::spawn(async move {
+                let Ok(matching) = scan.await else {
+                    log::error!("Sibling discovery task panicked");
+                    return;
+                };
+                if let Err(e) = Manager::discover_devices(&cmd_tx, matching).await {
+                    log::error!("Failed to trigger sibling discovery: {e:?}");
+                }
+            });
+        }
 
         Ok(())
     }
