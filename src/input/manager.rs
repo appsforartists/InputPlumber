@@ -126,6 +126,50 @@ pub enum ManagerCommand {
     RecheckUninitializedUdevDevices,
 }
 
+/// Identity of a physical Bluetooth HID device used to avoid cross-wiring
+/// sub-devices from two distinct instances of the same hardware.
+#[derive(Debug, Clone)]
+struct SourceIdentity {
+    vendor: String,
+    uniq: String,
+}
+
+impl SourceIdentity {
+    fn from_device(device: &DeviceInfo) -> Option<Self> {
+        let DeviceInfo::Udev(udev) = device;
+        // HID_ID format: BBBB:VVVVVVVV:PPPPPPPP (0005 = Bluetooth).
+        let hid_id = udev.get_property_from_tree("HID_ID")?;
+        let vendor = hid_id.strip_prefix("0005:")?.split(':').next()?;
+        // Read HID_UNIQ directly from the HID parent so evdev and hidraw nodes
+        // agree without depending on sibling `input/` directory order.
+        let uniq = udev.get_property_from_tree("HID_UNIQ")?;
+        if vendor.is_empty() || uniq.is_empty() {
+            return None;
+        }
+        Some(Self {
+            vendor: vendor.to_string(),
+            uniq,
+        })
+    }
+
+    fn conflicts_with(&self, sources: &[AttachedSource]) -> bool {
+        sources.iter().any(|attached| {
+            attached
+                .identity
+                .as_ref()
+                .is_some_and(|other| other.vendor == self.vendor && other.uniq != self.uniq)
+        })
+    }
+}
+
+/// Bookkeeping for a source device attached to a [CompositeDevice].
+#[derive(Debug)]
+struct AttachedSource {
+    config: SourceDevice,
+    id: String,
+    identity: Option<SourceIdentity>,
+}
+
 /// Manages input devices
 ///
 /// The [Manager] discovers input devices and interepts their input so
@@ -168,10 +212,9 @@ pub struct Manager {
     /// E.g. {"/org/shadowblip/InputPlumber/CompositeDevice0": <Handle>}
     composite_devices: HashMap<String, CompositeDeviceClient>,
     /// Mapping of all source devices used by composite devices with the CompositeDevice path as
-    /// the key for the hashmap. Each entry is a pair of the config entry and the id of the
-    /// device consuming it.
-    /// E.g. {"/org/shadowblip/InputPlumber/CompositeDevice0": Vec<(SourceDevice, "evdev://event3")>}
-    composite_device_sources: HashMap<String, Vec<(SourceDevice, String)>>,
+    /// the key for the hashmap.
+    /// E.g. {"/org/shadowblip/InputPlumber/CompositeDevice0": Vec<AttachedSource>}
+    composite_device_sources: HashMap<String, Vec<AttachedSource>>,
     /// Map of target devices being used by a [CompositeDevice].
     /// E.g. {"/org/shadowblip/InputPlumber/CompositeDevice0": Vec<"/org/shadowblip/InputPlumber/devices/target/dbus0">}
     composite_device_targets: HashMap<String, HashSet<String>>,
@@ -1037,6 +1080,7 @@ impl Manager {
         config: CompositeDeviceConfig,
         target_types: Option<Vec<String>>,
         source_device: SourceDevice,
+        source_identity: Option<SourceIdentity>,
     ) -> Result<(), Box<dyn Error>> {
         // Keep track of the source devices that this composite device is
         // using.
@@ -1086,7 +1130,11 @@ impl Manager {
                 .insert(id.clone(), composite_path.clone());
             self.source_devices
                 .insert(id.clone(), source_device.clone());
-            sources.push((source_device.clone(), id));
+            sources.push(AttachedSource {
+                config: source_device.clone(),
+                id,
+                identity: source_identity.clone(),
+            });
         }
         self.composite_device_sources
             .insert(composite_path.clone(), sources);
@@ -1227,6 +1275,8 @@ impl Manager {
             self.source_enumeration_ids.insert(id.clone(), enumeration);
         }
 
+        let candidate_identity = SourceIdentity::from_device(&device);
+
         // Check all existing composite devices to see if this device is part of
         // their config
         'start: for composite_device in self.composite_devices.keys() {
@@ -1282,8 +1332,19 @@ impl Manager {
             // Check if the device has already been used in this config or not,
             // stop here if the device must be unique.
             if let Some(sources) = self.composite_device_sources.get(composite_device) {
-                for (source, _) in sources {
-                    if *source != source_device {
+                // Skip composites that already belong to another Bluetooth unit of the same vendor.
+                if candidate_identity
+                    .as_ref()
+                    .is_some_and(|id| id.conflicts_with(sources))
+                {
+                    log::debug!(
+                        "Device {id} has a different unique ID than sources in {composite_device}. Skipping."
+                    );
+                    continue 'start;
+                }
+
+                for attached in sources {
+                    if attached.config != source_device {
                         continue;
                     }
 
@@ -1332,7 +1393,11 @@ impl Manager {
                 .composite_device_sources
                 .get_mut(&composite_id)
                 .unwrap();
-            sources.push((source_device.clone(), id.clone()));
+            sources.push(AttachedSource {
+                config: source_device.clone(),
+                id: id.clone(),
+                identity: candidate_identity,
+            });
             self.source_devices.insert(id, source_device.clone());
 
             return Ok(());
@@ -1398,6 +1463,7 @@ impl Manager {
                     config.clone(),
                     target_devices_config,
                     source_device.clone(),
+                    candidate_identity,
                 )
                 .await?;
 
@@ -1438,7 +1504,7 @@ impl Manager {
             return Err(format!("CompostiteDevice {} not found", composite_device_path).into());
         };
 
-        let idx = sources.iter().position(|(_, source_id)| source_id == &id);
+        let idx = sources.iter().position(|attached| attached.id == id);
         if idx.is_none() {
             self.source_devices.remove(&id);
             return Err(format!("Device {} not found in composite device sources", id).into());
@@ -1459,7 +1525,7 @@ impl Manager {
         self.source_devices_used.remove(device_id);
         self.source_devices.remove(device_id);
         if let Some(sources) = self.composite_device_sources.get_mut(composite_path) {
-            sources.retain(|(_, id)| id != device_id);
+            sources.retain(|attached| attached.id != device_id);
         }
     }
 
