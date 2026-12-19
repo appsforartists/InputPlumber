@@ -13,6 +13,9 @@ pub struct EvdevConfig {
     /// Threshold (0.0-1.0, default 0.5) for `button` value types on an axis.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub deadzone: Option<f64>,
+    /// Invert the normalized axis (`-v`) or trigger (`1.0 - v`); ignored for `button`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub invert: Option<bool>,
 }
 
 #[derive(Debug, Deserialize, Serialize, Clone, JsonSchema, PartialEq)]

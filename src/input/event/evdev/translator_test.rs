@@ -159,3 +159,63 @@ fn test_deadzone_override_on_axis_button() {
     let events = translator.translate(&abs_event(AbsoluteAxisCode::ABS_RY, -108));
     assert_eq!(events[0].get_value(), InputValue::Bool(true));
 }
+
+#[test]
+fn test_invert_on_joystick_and_trigger() {
+    let mut translator = make_translator(
+        r#"
+  - name: Inverted Stick Y
+    source_events:
+      - evdev:
+          event_type: ABS
+          event_code: ABS_Y
+          value_type: joystick_y
+          invert: true
+    target_event:
+      gamepad:
+        axis:
+          name: LeftStick
+  - name: Inverted Trigger
+    source_events:
+      - evdev:
+          event_type: ABS
+          event_code: ABS_HAT1X
+          value_type: trigger
+          invert: true
+    target_event:
+      gamepad:
+        trigger:
+          name: LeftTrigger
+"#,
+        &[
+            (AbsoluteAxisCode::ABS_Y, -32768, 32767),
+            (AbsoluteAxisCode::ABS_HAT1X, 0, 15),
+        ],
+    );
+
+    // Center raw 0 on standard -32768..=32767 must normalize to exact 0.0.
+    let events = translator.translate(&abs_event(AbsoluteAxisCode::ABS_Y, 0));
+    assert_eq!(
+        events[0].get_value(),
+        InputValue::Vector2 {
+            x: None,
+            y: Some(0.0)
+        }
+    );
+
+    let events = translator.translate(&abs_event(AbsoluteAxisCode::ABS_Y, 32767));
+    assert_eq!(
+        events[0].get_value(),
+        InputValue::Vector2 {
+            x: None,
+            y: Some(-1.0)
+        }
+    );
+
+    // Trigger with invert=true on 0..=15: raw 0 -> 1.0, raw 15 -> 0.0.
+    let events = translator.translate(&abs_event(AbsoluteAxisCode::ABS_HAT1X, 0));
+    assert_eq!(events[0].get_value(), InputValue::Float(1.0));
+
+    let events = translator.translate(&abs_event(AbsoluteAxisCode::ABS_HAT1X, 15));
+    assert_eq!(events[0].get_value(), InputValue::Float(0.0));
+}
