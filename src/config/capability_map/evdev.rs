@@ -10,6 +10,9 @@ pub struct EvdevConfig {
     pub event_value: Option<u16>,
     pub value_type: ValueType,
     pub axis_direction: Option<AxisDirection>,
+    /// Threshold (0.0-1.0, default 0.5) for `button` value types on an axis.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub deadzone: Option<f64>,
 }
 
 #[derive(Debug, Deserialize, Serialize, Clone, JsonSchema, PartialEq)]
