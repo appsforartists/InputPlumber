@@ -16,6 +16,12 @@ pub struct EvdevConfig {
     /// Invert the normalized axis (`-v`) or trigger (`1.0 - v`); ignored for `button`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub invert: Option<bool>,
+    /// Override the maximum raw axis value used for normalization.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub max_value: Option<i32>,
+    /// Override the minimum raw axis value used for normalization.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub min_value: Option<i32>,
 }
 
 #[derive(Debug, Deserialize, Serialize, Clone, JsonSchema, PartialEq)]
