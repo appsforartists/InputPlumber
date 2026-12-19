@@ -131,3 +131,31 @@ fn test_axis_direction_non_button_does_not_emit_false_on_wrong_side() {
     let events = translator.translate(&abs_event(AbsoluteAxisCode::ABS_RY, 100));
     assert!(events.is_empty());
 }
+
+#[test]
+fn test_deadzone_override_on_axis_button() {
+    let mut translator = make_translator(
+        r#"
+  - name: Tilt
+    source_events:
+      - evdev:
+          event_type: ABS
+          event_code: ABS_RY
+          value_type: button
+          axis_direction: negative
+          deadzone: 0.215
+    target_event:
+      gamepad:
+        button: RightBumper
+"#,
+        &[(AbsoluteAxisCode::ABS_RY, -500, 500)],
+    );
+
+    // -107 / 500 = -0.214 -> below 0.215 threshold
+    let events = translator.translate(&abs_event(AbsoluteAxisCode::ABS_RY, -107));
+    assert_eq!(events[0].get_value(), InputValue::Bool(false));
+
+    // -108 / 500 = -0.216 -> above 0.215 threshold
+    let events = translator.translate(&abs_event(AbsoluteAxisCode::ABS_RY, -108));
+    assert_eq!(events[0].get_value(), InputValue::Bool(true));
+}
