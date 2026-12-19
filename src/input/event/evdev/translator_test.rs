@@ -219,3 +219,96 @@ fn test_invert_on_joystick_and_trigger() {
     let events = translator.translate(&abs_event(AbsoluteAxisCode::ABS_HAT1X, 15));
     assert_eq!(events[0].get_value(), InputValue::Float(0.0));
 }
+
+#[test]
+fn test_min_max_override_and_invalid_bounds() {
+    let mut translator = make_translator(
+        r#"
+  - name: Whammy
+    source_events:
+      - evdev:
+          event_type: ABS
+          event_code: ABS_HAT1X
+          value_type: trigger
+          min_value: 0
+          max_value: 10
+    target_event:
+      gamepad:
+        trigger:
+          name: LeftTrigger
+  - name: Invalid Trigger Bounds
+    source_events:
+      - evdev:
+          event_type: ABS
+          event_code: ABS_Z
+          value_type: trigger
+          min_value: 10
+          max_value: 5
+    target_event:
+      gamepad:
+        trigger:
+          name: RightTrigger
+  - name: Clamped Stick X
+    source_events:
+      - evdev:
+          event_type: ABS
+          event_code: ABS_X
+          value_type: joystick_x
+          min_value: -100
+          max_value: 100
+    target_event:
+      gamepad:
+        axis:
+          name: LeftStick
+  - name: Invalid Stick Bounds
+    source_events:
+      - evdev:
+          event_type: ABS
+          event_code: ABS_RX
+          value_type: joystick_x
+          min_value: 10
+          max_value: 10
+    target_event:
+      gamepad:
+        axis:
+          name: RightStick
+"#,
+        &[
+            (AbsoluteAxisCode::ABS_HAT1X, 0, 15),
+            (AbsoluteAxisCode::ABS_Z, 0, 255),
+            (AbsoluteAxisCode::ABS_X, -255, 255),
+            (AbsoluteAxisCode::ABS_RX, -255, 255),
+        ],
+    );
+
+    let events = translator.translate(&abs_event(AbsoluteAxisCode::ABS_HAT1X, 5));
+    assert_eq!(events[0].get_value(), InputValue::Float(0.5));
+
+    // Overshoot past overridden max_value clamps to 1.0.
+    let events = translator.translate(&abs_event(AbsoluteAxisCode::ABS_HAT1X, 15));
+    assert_eq!(events[0].get_value(), InputValue::Float(1.0));
+
+    // max_value < min_value yields 0.0 instead of inverting (raw < min_value would clamp to 1.0).
+    let events = translator.translate(&abs_event(AbsoluteAxisCode::ABS_Z, 0));
+    assert_eq!(events[0].get_value(), InputValue::Float(0.0));
+
+    // Signed axis overshoot past overridden bounds clamps to 1.0.
+    let events = translator.translate(&abs_event(AbsoluteAxisCode::ABS_X, 200));
+    assert_eq!(
+        events[0].get_value(),
+        InputValue::Vector2 {
+            x: Some(1.0),
+            y: None
+        }
+    );
+
+    // Signed axis with max_value <= min_value yields 0.0 instead of NaN.
+    let events = translator.translate(&abs_event(AbsoluteAxisCode::ABS_RX, 10));
+    assert_eq!(
+        events[0].get_value(),
+        InputValue::Vector2 {
+            x: Some(0.0),
+            y: None
+        }
+    );
+}
